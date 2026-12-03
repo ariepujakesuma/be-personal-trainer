@@ -20,6 +20,7 @@ import type { AuthUser } from '../common/auth';
 import { addDays, dateOnly, isDateString, localDate } from '../common/dates';
 import { ZodPipe } from '../common/zod.pipe';
 import { PrismaService } from '../prisma/prisma.service';
+import { refreshTargets } from '../profile/refresh';
 import { SCAN_SYSTEM_PROMPT, normalizeScan, scanSchema } from './scan';
 
 const dateStr = z.string().refine(isDateString, 'Format tanggal YYYY-MM-DD');
@@ -57,11 +58,13 @@ export class WeightService {
    */
   async upsert(userId: string, date: string, weightKg: number, bodyComp?: BodyComp) {
     const comp = bodyComp ? Object.fromEntries(BODY_COMP_FIELDS.map((k) => [k, bodyComp[k] ?? null])) : {};
-    return this.prisma.weightLog.upsert({
+    const log = await this.prisma.weightLog.upsert({
       where: { userId_date: { userId, date: dateOnly(date) } },
       create: { userId, date: dateOnly(date), weightKg, ...comp },
       update: { weightKg, ...comp },
     });
+    await refreshTargets(this.prisma, userId);
+    return log;
   }
 
   /**
@@ -81,6 +84,7 @@ export class WeightService {
         });
       }),
     );
+    await refreshTargets(this.prisma, userId);
     return { imported: rows.length };
   }
 }

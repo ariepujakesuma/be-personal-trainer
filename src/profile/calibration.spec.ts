@@ -1,7 +1,11 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any, @typescript-eslint/require-await -- test fixtures */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment -- test fixtures */
 import { calibrate, slopePerDay } from './calibration';
 
-const base = { sex: 'male' as const, goal: 'recomp' as const, formulaTdee: 2400, currentTarget: 2000 };
+const base = {
+  targetFor: (adj: number) => Math.round((2400 + adj - 400) / 10) * 10,
+  formulaTdee: 2400,
+  currentTarget: 2000,
+};
 const weights = (start: number, perDay: number) =>
   [0, 7, 14, 21, 27].map((day) => ({ day, kg: start + perDay * day }));
 
@@ -34,6 +38,7 @@ describe('calibration', () => {
     expect(r.avgBurn).toBe(200);
     // (2385 - 200 exercise) - 400 recomp = 1785 → rounded to 10
     expect(r.suggestedCalories).toBe(1790);
+    expect(r.tdeeAdjust).toBe(-215);
   });
 
   it('flags results far from the formula as unreliable (meals likely missing)', () => {

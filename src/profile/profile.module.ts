@@ -17,6 +17,7 @@ import { ZodPipe } from '../common/zod.pipe';
 import { PrismaService } from '../prisma/prisma.service';
 import { WeightModule, WeightService } from '../weight/weight.module';
 import { CALIBRATION_WINDOW_DAYS, calibrate } from './calibration';
+import { currentTargets, refreshTargets } from './refresh';
 import { ACTIVITY_FACTOR, bmr, computeTargets } from './targets';
 
 const profileSchema = z.object({
@@ -53,23 +54,13 @@ export class ProfileController {
   async get(@CurrentUser() user: AuthUser) {
     const profile = await this.prisma.profile.findUnique({ where: { userId: user.id } });
     if (!profile) throw new NotFoundException('Profil belum diisi');
-    const today = localDate(user.timezone);
-    const weight = await this.weights.latest(user.id, today);
-    const suggested = weight
-      ? computeTargets({
-          sex: profile.sex,
-          age: ageOn(profile.birthDate, today),
-          heightCm: profile.heightCm,
-          weightKg: weight.weightKg,
-          activityLevel: profile.activityLevel,
-          goal: profile.goal,
-        })
-      : null;
+    const now = await currentTargets(this.prisma, user.id, localDate(user.timezone));
     return {
       user,
       profile: { ...profile, birthDate: profile.birthDate.toISOString().slice(0, 10) },
-      latestWeightKg: weight?.weightKg ?? null,
-      suggested,
+      latestWeightKg: now?.weightKg ?? null,
+      latestBodyFatPct: now?.bodyFatPct ?? null,
+      suggested: now?.targets ?? null,
     };
   }
 
@@ -82,6 +73,13 @@ export class ProfileController {
     if (body.name) await this.prisma.user.update({ where: { id: user.id }, data: { name: body.name } });
     forgetUser(user.id);
 
+    const [existing, comp] = await Promise.all([
+      this.prisma.profile.findUnique({ where: { userId: user.id }, select: { tdeeAdjustKcal: true } }),
+      this.prisma.weightLog.findFirst({
+        where: { userId: user.id, bodyFatPct: { not: null } },
+        orderBy: { date: 'desc' },
+      }),
+    ]);
     const computed = computeTargets({
       sex: body.sex,
       age: ageOn(new Date(`${body.birthDate}T00:00:00Z`), today),
@@ -89,6 +87,8 @@ export class ProfileController {
       weightKg: weight.weightKg,
       activityLevel: body.activityLevel,
       goal: body.goal,
+      bodyFatPct: comp?.bodyFatPct ?? null,
+      tdeeAdjust: existing?.tdeeAdjustKcal ?? 0,
     });
     const t = body.targets ?? {
       calories: computed.calories,
@@ -162,9 +162,22 @@ export class ProfileController {
         weightKg: latest.weightKg,
       }) * ACTIVITY_FACTOR[profile.activityLevel];
 
+    const comp = await this.prisma.weightLog.findFirst({
+      where: { userId: user.id, bodyFatPct: { not: null } },
+      orderBy: { date: 'desc' },
+    });
     return calibrate({
-      sex: profile.sex,
-      goal: profile.goal,
+      targetFor: (tdeeAdjust) =>
+        computeTargets({
+          sex: profile.sex,
+          age: ageOn(profile.birthDate, today),
+          heightCm: profile.heightCm,
+          weightKg: latest.weightKg,
+          activityLevel: profile.activityLevel,
+          goal: profile.goal,
+          bodyFatPct: comp?.bodyFatPct ?? null,
+          tdeeAdjust,
+        }).calories,
       formulaTdee,
       currentTarget: profile.targetCalories,
       dailyIntake: [...perDay.values()],
@@ -173,19 +186,19 @@ export class ProfileController {
     });
   }
 
-  /** Uses the calibrated calories; protein stays, fat 25%, carbs take the rest. */
+  /**
+   * Keeps the measured difference between real energy use and the formula, then returns to
+   * automatic targets: they still move with weight and body fat, now from the corrected base.
+   */
   @Post('calibration/apply')
   async applyCalibration(@CurrentUser() user: AuthUser) {
     const result = await this.calibration(user);
     if (result.status !== 'ready') throw new BadRequestException('Data belum cukup untuk kalibrasi');
-    const profile = (await this.prisma.profile.findUnique({ where: { userId: user.id } }))!;
-    const calories = result.suggestedCalories;
-    const fatG = Math.round((calories * 0.25) / 9);
-    const carbsG = Math.max(0, Math.round((calories - profile.targetProteinG * 4 - fatG * 9) / 4));
     await this.prisma.profile.update({
       where: { userId: user.id },
-      data: { targetCalories: calories, targetFatG: fatG, targetCarbsG: carbsG, targetsOverridden: true },
+      data: { tdeeAdjustKcal: result.tdeeAdjust, targetsOverridden: false },
     });
+    await refreshTargets(this.prisma, user.id, true);
     return this.get(user);
   }
 }

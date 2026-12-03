@@ -130,6 +130,10 @@ export class DashboardService {
       targetDeficit: tdee == null ? null : Math.round(tdee - profile.targetCalories),
       targetProteinG: profile.targetProteinG,
       targetWeightKg: profile.targetWeightKg,
+      goal: profile.goal,
+      tdeeAdjust: profile.tdeeAdjustKcal,
+      /** True when targets follow weight and body fat; false when set by hand. */
+      autoTargets: !profile.targetsOverridden,
     };
   }
 }

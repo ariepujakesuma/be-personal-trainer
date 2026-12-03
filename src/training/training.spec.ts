@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/no-explicit-any, @typescript-eslint/require-await -- test fixtures */
+/* eslint-disable @typescript-eslint/no-unsafe-assignment, @typescript-eslint/no-unsafe-member-access, @typescript-eslint/require-await -- test fixtures */
 import { TrainingController } from './training.module';
 
 const user = { id: 'u', email: 'a@b.co', name: 'A', timezone: 'Asia/Jakarta' };

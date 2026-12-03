@@ -1,5 +1,3 @@
-import { GOAL_ADJUSTMENT, MIN_CALORIES, type Goal, type Sex } from './targets';
-
 const KCAL_PER_KG = 7700;
 export const CALIBRATION_WINDOW_DAYS = 28;
 export const MIN_LOGGED_DAYS = 14;
@@ -7,8 +5,8 @@ export const MIN_WEIGH_INS = 4;
 export const MIN_WEIGH_SPAN_DAYS = 14;
 
 export interface CalibrationInput {
-  sex: Sex;
-  goal: Goal;
+  /** The daily target the app would set with this TDEE correction (same rules as always). */
+  targetFor: (tdeeAdjust: number) => number;
   /** Formula TDEE (Mifflin × activity) at the latest weight, without exercise. */
   formulaTdee: number;
   currentTarget: number;
@@ -35,6 +33,8 @@ export type Calibration =
       formulaTdee: number;
       currentTarget: number;
       suggestedCalories: number;
+      /** What applying stores: real use minus the formula, kept as weight changes. */
+      tdeeAdjust: number;
     };
 
 /** Least-squares slope in kg per day; a trend line, so one heavy morning barely moves it. */
@@ -66,10 +66,8 @@ export function calibrate(input: CalibrationInput): Calibration {
   // Rounded first, so the suggestion matches the numbers shown to the user.
   const observedTdee = Math.round(avgIntake - slope * KCAL_PER_KG);
   const base = observedTdee - Math.round(avgBurn);
-  const suggested = Math.max(
-    MIN_CALORIES[input.sex],
-    Math.round((base + GOAL_ADJUSTMENT[input.goal]) / 10) * 10,
-  );
+  const tdeeAdjust = Math.round(base - input.formulaTdee);
+  const suggested = input.targetFor(tdeeAdjust);
   // Far from the formula usually means meals were not all logged, not an unusual metabolism.
   const ratio = base / input.formulaTdee;
   return {
@@ -84,5 +82,6 @@ export function calibrate(input: CalibrationInput): Calibration {
     formulaTdee: Math.round(input.formulaTdee),
     currentTarget: input.currentTarget,
     suggestedCalories: suggested,
+    tdeeAdjust,
   };
 }

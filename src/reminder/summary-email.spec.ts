@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment -- test fixture */
 import { writeFileSync } from 'node:fs';
 import { renderSummaryEmail } from './mail.service';
 
