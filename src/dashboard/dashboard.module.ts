@@ -11,6 +11,7 @@ import {
 import { CurrentUser, JwtAuthGuard } from '../common/auth';
 import type { AuthUser } from '../common/auth';
 import { addDays, ageOn, dateOnly, dayRange, isDateString, localDate } from '../common/dates';
+import { dailyTargets } from '../profile/refresh';
 import { ACTIVITY_FACTOR, bmr } from '../profile/targets';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -39,6 +40,12 @@ export class DashboardService {
       this.prisma.dailySummary.findUnique({ where: { userId_date: { userId, date: dateOnly(date) } } }),
     ]);
     if (!profile) throw new NotFoundException('Profil belum diisi');
+    // Targets update once a day, on the first visit: today's target reflects today's progress.
+    const today = localDate(timeZone);
+    if (date === today && !profile.targetsOverridden && localDate(timeZone, profile.updatedAt) < today) {
+      await dailyTargets(this.prisma, userId, timeZone);
+      Object.assign(profile, await this.prisma.profile.findUnique({ where: { userId } }));
+    }
 
     const confirmed = meals.filter((m) => m.status === 'confirmed');
     const intake = {
@@ -52,6 +59,8 @@ export class DashboardService {
     return {
       date,
       goal: profile.goal,
+      /** Targets follow weight, body fat and progress (false when set by hand). */
+      autoTargets: !profile.targetsOverridden,
       targets: {
         calories: profile.targetCalories,
         proteinG: profile.targetProteinG,

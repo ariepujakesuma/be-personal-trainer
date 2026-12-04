@@ -12,13 +12,12 @@ import {
 import { z } from 'zod';
 import { CurrentUser, JwtAuthGuard, forgetUser } from '../common/auth';
 import type { AuthUser } from '../common/auth';
-import { addDays, ageOn, dayRange, isDateString, localDate } from '../common/dates';
+import { ageOn, isDateString, localDate } from '../common/dates';
 import { ZodPipe } from '../common/zod.pipe';
 import { PrismaService } from '../prisma/prisma.service';
 import { WeightModule, WeightService } from '../weight/weight.module';
-import { CALIBRATION_WINDOW_DAYS, calibrate } from './calibration';
-import { currentTargets, refreshTargets } from './refresh';
-import { ACTIVITY_FACTOR, bmr, computeTargets } from './targets';
+import { calibrationFor, currentTargets, refreshTargets } from './refresh';
+import { computeTargets } from './targets';
 
 const profileSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
@@ -121,69 +120,10 @@ export class ProfileController {
   /** Target calories suggested from the last 28 days of real intake and weight. */
   @Get('calibration')
   async calibration(@CurrentUser() user: AuthUser) {
-    const today = localDate(user.timezone);
-    const from = addDays(today, -CALIBRATION_WINDOW_DAYS);
-    const start = dayRange(from, user.timezone).start;
-    const end = dayRange(today, user.timezone).start;
-
-    const [profile, meals, burn, weights, latest] = await Promise.all([
-      this.prisma.profile.findUnique({ where: { userId: user.id } }),
-      this.prisma.meal.findMany({
-        where: { userId: user.id, status: 'confirmed', eatenAt: { gte: start, lt: end } },
-        select: { eatenAt: true, totalCalories: true },
-      }),
-      this.prisma.exerciseLog.aggregate({
-        where: { userId: user.id, performedAt: { gte: start, lt: end } },
-        _sum: { caloriesBurned: true },
-      }),
-      this.prisma.weightLog.findMany({
-        where: {
-          userId: user.id,
-          date: { gte: new Date(`${from}T00:00:00Z`), lte: new Date(`${today}T00:00:00Z`) },
-        },
-        select: { date: true, weightKg: true },
-      }),
-      this.weights.latest(user.id, today),
-    ]);
-    if (!profile) throw new NotFoundException('Profil belum diisi');
-    if (!latest) throw new NotFoundException('Isi berat badan dulu');
-
-    const perDay = new Map<string, number>();
-    for (const m of meals) {
-      const d = localDate(user.timezone, m.eatenAt);
-      perDay.set(d, (perDay.get(d) ?? 0) + m.totalCalories);
-    }
-    const startMs = Date.parse(`${from}T00:00:00Z`);
-    const formulaTdee =
-      bmr({
-        sex: profile.sex,
-        age: ageOn(profile.birthDate, today),
-        heightCm: profile.heightCm,
-        weightKg: latest.weightKg,
-      }) * ACTIVITY_FACTOR[profile.activityLevel];
-
-    const comp = await this.prisma.weightLog.findFirst({
-      where: { userId: user.id, bodyFatPct: { not: null } },
-      orderBy: { date: 'desc' },
-    });
-    return calibrate({
-      targetFor: (tdeeAdjust) =>
-        computeTargets({
-          sex: profile.sex,
-          age: ageOn(profile.birthDate, today),
-          heightCm: profile.heightCm,
-          weightKg: latest.weightKg,
-          activityLevel: profile.activityLevel,
-          goal: profile.goal,
-          bodyFatPct: comp?.bodyFatPct ?? null,
-          tdeeAdjust,
-        }).calories,
-      formulaTdee,
-      currentTarget: profile.targetCalories,
-      dailyIntake: [...perDay.values()],
-      burnTotal: burn._sum.caloriesBurned ?? 0,
-      weights: weights.map((w) => ({ day: (w.date.getTime() - startMs) / 86400000, kg: w.weightKg })),
-    });
+    const result = await calibrationFor(this.prisma, user.id, user.timezone);
+    if (result === 'no_profile') throw new NotFoundException('Profil belum diisi');
+    if (result === 'no_weight') throw new NotFoundException('Isi berat badan dulu');
+    return result;
   }
 
   /**
